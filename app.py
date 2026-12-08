@@ -104,6 +104,23 @@ def config_controls(prefix: str = "") -> PipelineConfig:
         }[value],
         key=f"{prefix}filter",
     )
+    intensity_transform = st.selectbox(
+        "Histogram dönüşümü",
+        ["none", "equalize", "clahe"],
+        format_func=lambda value: {
+            "none": "Yok",
+            "equalize": "Histogram eşitleme",
+            "clahe": "CLAHE",
+        }[value],
+        key=f"{prefix}intensity_transform",
+    )
+    clahe_columns = st.columns(2)
+    clahe_clip_limit = clahe_columns[0].number_input(
+        "CLAHE clip limit", 0.1, 10.0, 2.0, 0.1, key=f"{prefix}clahe_clip"
+    )
+    clahe_tile_grid_size = clahe_columns[1].number_input(
+        "CLAHE tile grid size", 1, 32, 8, 1, key=f"{prefix}clahe_grid"
+    )
     threshold_method = st.selectbox(
         "Eşikleme",
         ["otsu", "fixed", "adaptive"],
@@ -135,14 +152,19 @@ def config_controls(prefix: str = "") -> PipelineConfig:
     )
     morphology = st.selectbox(
         "Morfoloji",
-        ["none", "erode", "dilate", "open", "close"],
         format_func=lambda value: {
             "none": "Yok",
             "erode": "Erosion",
             "dilate": "Dilation",
             "open": "Opening",
             "close": "Closing",
+            "open_then_close": "Opening → Closing",
+            "close_then_open": "Closing → Opening",
         }[value],
+        options=[
+            "none", "erode", "dilate", "open", "close",
+            "open_then_close", "close_then_open",
+        ],
         key=f"{prefix}morphology",
     )
     morphology_columns = st.columns(3)
@@ -165,6 +187,9 @@ def config_controls(prefix: str = "") -> PipelineConfig:
         gamma=gamma,
         scale_percent=scale_percent,
         filter_method=filter_method,
+        intensity_transform=intensity_transform,
+        clahe_clip_limit=clahe_clip_limit,
+        clahe_tile_grid_size=clahe_tile_grid_size,
         threshold_method=threshold_method,
         threshold_value=threshold_value,
         adaptive_block_size=adaptive_block_size,
@@ -259,7 +284,7 @@ with tab_experiments:
     st.divider()
     st.subheader("Kontrollü deneyler (geliştirme kümesi)")
     development = selected_group("development")
-    if st.button("12 standart konfigürasyonu geliştirme karelerinde çalıştır"):
+    if st.button("Standart konfigürasyonları geliştirme karelerinde çalıştır"):
         if not development:
             st.error("Önce kare seçimi yapın.")
         else:
@@ -279,7 +304,9 @@ with tab_experiments:
                 )
                 progress.progress(index / len(variants))
             st.session_state.development_results = all_results
-            st.success("12 deney sürümlendi; her ayar ve kare sonucu ayrı ayrı kaydedildi.")
+            st.success(
+                f"{len(variants)} deney sürümlendi; her ayar ve kare sonucu ayrı ayrı kaydedildi."
+            )
     if st.session_state.get("development_results"):
         st.dataframe(pd.DataFrame(st.session_state.development_results), use_container_width=True)
         st.download_button(
@@ -331,8 +358,13 @@ with tab_validation:
                 json.dumps(final, ensure_ascii=False, indent=2), encoding="utf-8"
             )
             validation_table = pd.DataFrame(
-                [{key: value for key, value in item.items() if key != "config"}
-                 for item in summaries]
+                [
+                    {
+                        **{key: value for key, value in item.items() if key != "config"},
+                        "config_json": json.dumps(item["config"], ensure_ascii=False),
+                    }
+                    for item in summaries
+                ]
             )
             validation_table.to_csv(
                 output_dir / "validation_results.csv", index=False, encoding="utf-8-sig"
@@ -341,8 +373,13 @@ with tab_validation:
             st.success(f"{best['pipeline']} seçildi ve final_pipeline.json kaydedildi.")
     if st.session_state.get("validation_results"):
         validation_table = pd.DataFrame(
-            [{key: value for key, value in item.items() if key != "config"}
-             for item in st.session_state.validation_results]
+            [
+                {
+                    **{key: value for key, value in item.items() if key != "config"},
+                    "config_json": json.dumps(item["config"], ensure_ascii=False),
+                }
+                for item in st.session_state.validation_results
+            ]
         )
         st.dataframe(validation_table, use_container_width=True, hide_index=True)
         st.download_button(
@@ -412,6 +449,7 @@ with tab_test:
         if st.button("Test referanslarını şimdi aç ve metrikleri hesapla"):
             final_rows = []
             baseline_rows = []
+            test_result_rows = []
             for row in st.session_state.locked_predictions:
                 reference = count_reference(dataset_dir, row["sequence"], row["frame"])
                 common = {
@@ -422,29 +460,57 @@ with tab_test:
                     "filename": row["filename"],
                     "reference_count": reference,
                 }
+                final_error = int(row["final_predicted_count"]) - reference
+                baseline_error = int(row["baseline_predicted_count"]) - reference
+                test_result_rows.append(
+                    {
+                        **common,
+                        "baseline_predicted_count": row["baseline_predicted_count"],
+                        "baseline_absolute_error": abs(baseline_error),
+                        "baseline_seconds": row["baseline_seconds"],
+                        "final_predicted_count": row["final_predicted_count"],
+                        "final_absolute_error": abs(final_error),
+                        "final_seconds": row["final_seconds"],
+                    }
+                )
                 final_rows.append(
                     {**common, "predicted_count": row["final_predicted_count"],
-                     "elapsed_seconds": row["final_seconds"], "method": "final"}
+                     "elapsed_seconds": row["final_seconds"]}
                 )
                 baseline_rows.append(
                     {**common, "predicted_count": row["baseline_predicted_count"],
-                     "elapsed_seconds": row["baseline_seconds"], "method": "baseline"}
+                     "elapsed_seconds": row["baseline_seconds"]}
                 )
-            test_results = final_rows + baseline_rows
             result_path = output_dir / "test_results.csv"
-            pd.DataFrame(test_results).to_csv(result_path, index=False, encoding="utf-8-sig")
+            pd.DataFrame(test_result_rows).to_csv(
+                result_path, index=False, encoding="utf-8-sig"
+            )
             summaries = []
             for method, rows in (("final", final_rows), ("baseline", baseline_rows)):
                 summaries.append({"method": method, **evaluate_predictions(rows)})
+            pd.DataFrame(summaries).to_csv(
+                output_dir / "test_metrics.csv", index=False, encoding="utf-8-sig"
+            )
             st.session_state.test_metrics = summaries
-            st.session_state.test_rows = test_results
+            st.session_state.test_rows = test_result_rows
             st.success(f"Test metrikleri kaydedildi: {result_path}")
     if st.session_state.get("test_metrics"):
         st.dataframe(pd.DataFrame(st.session_state.test_metrics), use_container_width=True)
         st.dataframe(pd.DataFrame(st.session_state.test_rows), use_container_width=True, hide_index=True)
         chart = pd.DataFrame(st.session_state.test_rows)
-        chart = chart[chart["method"] != "baseline"]
-        st.line_chart(
-            chart.pivot(index="frame", columns="method", values=["reference_count", "predicted_count"]),
-            use_container_width=True,
-        )
+        for block, block_rows in chart.groupby("test_block", sort=True):
+            temporal = block_rows.set_index("frame")[
+                [
+                    "reference_count",
+                    "baseline_predicted_count",
+                    "final_predicted_count",
+                ]
+            ].rename(
+                columns={
+                    "reference_count": "Gerçek",
+                    "baseline_predicted_count": "Baseline",
+                    "final_predicted_count": "Nihai pipeline",
+                }
+            )
+            st.markdown(f"**Test bloğu {block}**")
+            st.line_chart(temporal, use_container_width=True)

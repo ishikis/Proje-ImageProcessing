@@ -8,6 +8,7 @@ import numpy as np
 
 from pipeline import (
     PipelineConfig,
+    default_experiments,
     evaluate_predictions,
     process_image,
     save_experiment,
@@ -53,6 +54,52 @@ class PipelineTests(unittest.TestCase):
         result = process_image(image, config)
 
         np.testing.assert_array_equal(result["processed"], image)
+
+    def test_histogram_transforms_and_sequential_morphology_run(self):
+        image = np.zeros((64, 64), dtype=np.uint8)
+        image[8:48, 8:48] = 100
+        image[20:28, 20:28] = 200
+
+        equalized = process_image(
+            image,
+            PipelineConfig(
+                contrast_enabled=False,
+                intensity_transform="equalize",
+                min_area=0,
+            ),
+        )
+        clahe = process_image(
+            image,
+            PipelineConfig(
+                contrast_enabled=False,
+                intensity_transform="clahe",
+                min_area=0,
+            ),
+        )
+        sequential = process_image(
+            image,
+            PipelineConfig(
+                threshold_method="fixed",
+                threshold_value=50,
+                morphology="open_then_close",
+                min_area=0,
+            ),
+        )
+
+        self.assertFalse(np.array_equal(equalized["processed"], image))
+        self.assertFalse(np.array_equal(clahe["processed"], image))
+        self.assertEqual(sequential["mask"].shape, image.shape)
+
+    def test_default_experiments_cover_required_variants(self):
+        experiments = dict(default_experiments(PipelineConfig()))
+
+        self.assertGreaterEqual(len(experiments), 10)
+        self.assertIn("histogram_equalization", experiments)
+        self.assertIn("clahe", experiments)
+        self.assertIn("otsu_erode_3", experiments)
+        self.assertIn("otsu_dilate_3", experiments)
+        self.assertIn("otsu_open_then_close_3", experiments)
+        self.assertIn("otsu_close_then_open_3", experiments)
 
     # Performans ölçütlerinin tahmin ile referans farklarından hesaplandığını doğrular.
     def test_metrics_use_prediction_minus_reference_bias(self):

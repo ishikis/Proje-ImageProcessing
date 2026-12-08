@@ -3,6 +3,14 @@ __pycache__/
 .venv/
 venv/
 .streamlit/secrets.toml
-results/
+results/*
+!results/selected_frames.csv
+!results/experiments.csv
+!results/validation_results.csv
+!results/final_pipeline.json
+!results/locked_pipeline.json
+!results/test_predictions_locked.csv
+!results/test_results.csv
+!results/test_metrics.csv
 Fluo-N2DH-GOWT1/
 Ödev.docx

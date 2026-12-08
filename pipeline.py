@@ -23,6 +23,9 @@ class PipelineConfig:
     gamma: float = 1.0
     scale_percent: int = 100
     filter_method: str = "none"
+    intensity_transform: str = "none"
+    clahe_clip_limit: float = 2.0
+    clahe_tile_grid_size: int = 8
     threshold_method: str = "otsu"
     threshold_value: int = 100
     adaptive_block_size: int = 31
@@ -44,11 +47,18 @@ class PipelineConfig:
             raise ValueError("Ölçek yüzde 10 ile 300 arasında olmalı.")
         if self.filter_method not in {"none", "gaussian3", "gaussian5", "median3", "sharpen"}:
             raise ValueError("Desteklenmeyen filtre yöntemi.")
+        if self.intensity_transform not in {"none", "equalize", "clahe"}:
+            raise ValueError("Desteklenmeyen yoğunluk dönüşümü.")
+        if self.clahe_clip_limit <= 0 or self.clahe_tile_grid_size < 1:
+            raise ValueError("CLAHE parametreleri pozitif olmalı.")
         if self.threshold_method not in {"otsu", "fixed", "adaptive"}:
             raise ValueError("Desteklenmeyen eşikleme yöntemi.")
         if self.foreground not in {"bright", "dark"}:
             raise ValueError("Ön plan parlak veya koyu olmalı.")
-        if self.morphology not in {"none", "erode", "dilate", "open", "close"}:
+        if self.morphology not in {
+            "none", "erode", "dilate", "open", "close",
+            "open_then_close", "close_then_open",
+        }:
             raise ValueError("Desteklenmeyen morfoloji işlemi.")
         if self.adaptive_block_size < 3 or self.adaptive_block_size % 2 == 0:
             raise ValueError("Adaptif eşik blok boyutu 3 veya daha büyük tek sayı olmalı.")
@@ -73,7 +83,7 @@ def read_tiff(path: str | Path) -> np.ndarray:
     return image
 
 
-# Görüntüyü yapılandırmaya göre kontrast, gamma ve 8-bit aralığına dönüştürür.
+# Görüntüyü 8 bite ölçekler, gamma ve seçilen histogram dönüşümünü uygular.
 def _to_uint8(image: np.ndarray, config: PipelineConfig) -> np.ndarray:
     pixels = image.astype(np.float32)
     preserve_uint8_range = image.dtype == np.uint8 and not config.contrast_enabled
@@ -89,7 +99,16 @@ def _to_uint8(image: np.ndarray, config: PipelineConfig) -> np.ndarray:
         scaled = np.clip((pixels - low) * (255.0 / (high - low)), 0, 255)
     if config.gamma != 1.0:
         scaled = 255.0 * np.power(scaled / 255.0, 1.0 / config.gamma)
-    return np.rint(scaled).astype(np.uint8)
+    converted = np.rint(scaled).astype(np.uint8)
+    if config.intensity_transform == "equalize":
+        converted = cv2.equalizeHist(converted)
+    elif config.intensity_transform == "clahe":
+        clahe = cv2.createCLAHE(
+            clipLimit=config.clahe_clip_limit,
+            tileGridSize=(config.clahe_tile_grid_size, config.clahe_tile_grid_size),
+        )
+        converted = clahe.apply(converted)
+    return converted
 
 
 # Seçilen Otsu, sabit veya adaptif yöntemle ikili segmentasyon maskesi üretir.
@@ -150,9 +169,18 @@ def process_image(image: np.ndarray, config: PipelineConfig) -> dict[str, Any]:
             "open": cv2.MORPH_OPEN,
             "close": cv2.MORPH_CLOSE,
         }
-        mask = cv2.morphologyEx(
-            mask, operations[config.morphology], kernel, iterations=config.morphology_iterations
+        operation_sequence = (
+            config.morphology.split("_then_")
+            if "_then_" in config.morphology
+            else [config.morphology]
         )
+        for operation in operation_sequence:
+            mask = cv2.morphologyEx(
+                mask,
+                operations[operation],
+                kernel,
+                iterations=config.morphology_iterations,
+            )
 
     component_count, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
     accepted = np.zeros(component_count, dtype=bool)
@@ -342,7 +370,16 @@ def run_frames(
 def default_experiments(base: PipelineConfig) -> list[tuple[str, PipelineConfig]]:
     variants: list[tuple[str, PipelineConfig]] = [
         ("baseline_otsu", PipelineConfig(contrast_enabled=False, threshold_method="otsu")),
+        ("current_settings", PipelineConfig(**asdict(base))),
         ("percentile_contrast", PipelineConfig(threshold_method="otsu")),
+        (
+            "histogram_equalization",
+            PipelineConfig(intensity_transform="equalize", threshold_method="otsu"),
+        ),
+        (
+            "clahe",
+            PipelineConfig(intensity_transform="clahe", threshold_method="otsu"),
+        ),
         ("gamma_08", PipelineConfig(gamma=0.8, threshold_method="otsu")),
         ("gamma_12", PipelineConfig(gamma=1.2, threshold_method="otsu")),
         ("gaussian_3", PipelineConfig(filter_method="gaussian3", threshold_method="otsu")),
@@ -356,11 +393,26 @@ def default_experiments(base: PipelineConfig) -> list[tuple[str, PipelineConfig]
             PipelineConfig(threshold_method="otsu", morphology="open", kernel_size=3),
         ),
         (
+            "otsu_erode_3",
+            PipelineConfig(threshold_method="otsu", morphology="erode", kernel_size=3),
+        ),
+        (
+            "otsu_dilate_3",
+            PipelineConfig(threshold_method="otsu", morphology="dilate", kernel_size=3),
+        ),
+        (
             "otsu_close_5",
             PipelineConfig(threshold_method="otsu", morphology="close", kernel_size=5),
         ),
+        (
+            "otsu_open_then_close_3",
+            PipelineConfig(threshold_method="otsu", morphology="open_then_close", kernel_size=3),
+        ),
+        (
+            "otsu_close_then_open_3",
+            PipelineConfig(threshold_method="otsu", morphology="close_then_open", kernel_size=3),
+        ),
     ]
-    variants[1] = ("current_settings", PipelineConfig(**asdict(base)))
     return variants
 
 

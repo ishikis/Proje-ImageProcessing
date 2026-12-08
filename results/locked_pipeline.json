@@ -1,0 +1,40 @@
+{
+  "selected_pipeline": "B_gaussian_open",
+  "selection_basis": "validation_mae_then_rmse_then_runtime",
+  "validation_metrics": {
+    "mae": 7.6,
+    "rmse": 8.461678320522472,
+    "bias": 4.8,
+    "exact_accuracy": 0.0,
+    "mean_seconds": 0.08527421999024228
+  },
+  "config": {
+    "contrast_enabled": true,
+    "low_percentile": 1.0,
+    "high_percentile": 99.7,
+    "gamma": 1.0,
+    "scale_percent": 100,
+    "filter_method": "gaussian3",
+    "intensity_transform": "none",
+    "clahe_clip_limit": 2.0,
+    "clahe_tile_grid_size": 8,
+    "threshold_method": "otsu",
+    "threshold_value": 100,
+    "adaptive_block_size": 31,
+    "adaptive_c": 2.0,
+    "foreground": "bright",
+    "morphology": "open",
+    "kernel_size": 3,
+    "morphology_iterations": 1,
+    "min_area": 20,
+    "max_area": 0
+  },
+  "seed": 29027,
+  "validation_frames": [
+    "t005.tif",
+    "t006.tif",
+    "t020.tif",
+    "t032.tif",
+    "t072.tif"
+  ]
+}
