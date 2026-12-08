@@ -12,5 +12,8 @@ results/*
 !results/test_predictions_locked.csv
 !results/test_results.csv
 !results/test_metrics.csv
+!results/morphology_kernel_comparison.csv
+!results/density_transform_comparison.csv
+!results/dataset_characteristics.csv
 Fluo-N2DH-GOWT1/
 Ödev.docx

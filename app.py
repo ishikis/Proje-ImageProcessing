@@ -46,12 +46,16 @@ except (FileNotFoundError, ValueError) as error:
 
 selection_path = output_dir / "selected_frames.csv"
 if "selected_frames" not in st.session_state and selection_path.is_file():
-    st.session_state.selected_frames = pd.read_csv(selection_path).to_dict("records")
+    st.session_state.selected_frames = pd.read_csv(
+        selection_path, dtype={"sequence": str}
+    ).to_dict("records")
 if "seed" not in st.session_state and st.session_state.get("selected_frames"):
     st.session_state.seed = int(st.session_state.selected_frames[0]["seed"])
 locked_path = output_dir / "test_predictions_locked.csv"
 if "locked_predictions" not in st.session_state and locked_path.is_file():
-    st.session_state.locked_predictions = pd.read_csv(locked_path).to_dict("records")
+    st.session_state.locked_predictions = pd.read_csv(
+        locked_path, dtype={"sequence": str}
+    ).to_dict("records")
 if "current_config" not in st.session_state:
     st.session_state.current_config = asdict(PipelineConfig())
 
